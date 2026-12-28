@@ -637,7 +637,7 @@ fun EditorScreen(
                     },
                     label = { Text("Latitude") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumbersAndPunctuation),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedTextField(
@@ -652,7 +652,7 @@ fun EditorScreen(
                     },
                     label = { Text("Longitude") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumbersAndPunctuation),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -670,7 +670,7 @@ fun EditorScreen(
                     onValueChange = { data = data.copy(altitude = it) },
                     label = { Text("Altitude (m)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumbersAndPunctuation),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(0.4f)
                 )
             }
