@@ -96,9 +96,10 @@ suspend fun loadOrientedBitmap(
     val resolver = context.contentResolver
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use {
+    val boundsStream = resolver.openInputStream(uri) ?: return@withContext null
+    boundsStream.use {
         BitmapFactory.decodeStream(it, null, bounds)
-    } ?: return@withContext null
+    }
 
     val rawMax = max(bounds.outWidth, bounds.outHeight)
     if (rawMax <= 0) return@withContext null
