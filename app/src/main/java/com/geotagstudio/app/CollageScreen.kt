@@ -68,7 +68,8 @@ import java.util.Locale
 @Composable
 fun CollageScreen(
     onOpenInEditor: (Uri) -> Unit,
-    onBack: () -> Unit
+    showBackButton: Boolean = true,
+    onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -130,22 +131,23 @@ fun CollageScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0B1120))
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(if (showBackButton) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = if (showBackButton) 8.dp else 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+            if (showBackButton) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
             }
             Text(
-                text = "Before / After Collage",
+                text = "Before / After Comparison",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = Color.White
             )
         }

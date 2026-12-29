@@ -10,7 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,28 +27,22 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,13 +95,7 @@ fun RecentGalleryScreen(
 
     var photos by remember { mutableStateOf<List<SavedGalleryPhoto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var selectedForPdf by remember { mutableStateOf<Set<Uri>>(emptySet()) }
-    var multiSelectMode by remember { mutableStateOf(false) }
     var inspectPhoto by remember { mutableStateOf<SavedGalleryPhoto?>(null) }
-    var showPdfDialog by remember { mutableStateOf(false) }
-    var reportTitle by remember { mutableStateOf("Site Inspection Report") }
-    var reportSubtitle by remember { mutableStateOf("") }
-    var isCreatingPdf by remember { mutableStateOf(false) }
 
     fun refreshList() {
         scope.launch {
@@ -123,61 +110,6 @@ fun RecentGalleryScreen(
             permLauncher.launch(readPerm)
         }
         refreshList()
-    }
-
-    if (showPdfDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isCreatingPdf) showPdfDialog = false },
-            title = { Text("Create PDF Report (${selectedForPdf.size} photos)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = reportTitle,
-                        onValueChange = { reportTitle = it },
-                        label = { Text("Report Title") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = reportSubtitle,
-                        onValueChange = { reportSubtitle = it },
-                        label = { Text("Project / Inspector Note") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isCreatingPdf && selectedForPdf.isNotEmpty(),
-                    onClick = {
-                        scope.launch {
-                            isCreatingPdf = true
-                            val picked = photos.filter { it.uri in selectedForPdf }
-                            val items = picked.map { PdfPhotoItem(it.uri, it.displayName) }
-                            val pdfUri = generatePdfReport(context, items, reportTitle, reportSubtitle)
-                            isCreatingPdf = false
-                            showPdfDialog = false
-                            multiSelectMode = false
-                            selectedForPdf = emptySet()
-                            if (pdfUri != null) {
-                                Toast.makeText(context, "PDF saved to Documents/GeoTagStudio", Toast.LENGTH_SHORT).show()
-                                sharePdfUri(context, pdfUri, reportTitle)
-                            } else {
-                                Toast.makeText(context, "PDF generation failed", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                ) {
-                    Text(if (isCreatingPdf) "Generating..." else "Generate & Share")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !isCreatingPdf, onClick = { showPdfDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 
     inspectPhoto?.let { photo ->
@@ -209,71 +141,18 @@ fun RecentGalleryScreen(
             .background(Color(0xFF0B1120))
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "Stamped Gallery",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Text(
-                    text = "Pictures/GeoTagStudio  •  ${photos.size} photo(s)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF94A3B8)
-                )
-            }
-            if (photos.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = {
-                        multiSelectMode = !multiSelectMode
-                        if (!multiSelectMode) selectedForPdf = emptySet()
-                    }
-                ) {
-                    Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(if (multiSelectMode) "Cancel" else "PDF Mode")
-                }
-            }
-        }
-
-        if (multiSelectMode) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF134E4A),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "${selectedForPdf.size} selected",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            selectedForPdf = if (selectedForPdf.size == photos.size) emptySet()
-                            else photos.map { it.uri }.toSet()
-                        }) {
-                            Text(if (selectedForPdf.size == photos.size) "Clear" else "Select All", color = Color(0xFF5EEAD4))
-                        }
-                        Button(
-                            enabled = selectedForPdf.isNotEmpty(),
-                            onClick = { showPdfDialog = true }
-                        ) {
-                            Text("Make PDF")
-                        }
-                    }
-                }
-            }
+        Column {
+            Text(
+                text = "Stamped Gallery",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = "Pictures/GeoTagStudio  •  ${photos.size} photo(s)",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF94A3B8)
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -286,7 +165,7 @@ fun RecentGalleryScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No stamped photos saved yet", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Capture or stamp a photo and it will appear here for quick EXIF inspection, WhatsApp sharing, and PDF reports.",
+                        "Capture or stamp a photo and it will appear here for quick EXIF inspection and WhatsApp sharing.",
                         color = Color(0xFF94A3B8),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -305,18 +184,9 @@ fun RecentGalleryScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(photos, key = { it.uri.toString() }) { item ->
-                    val isSelected = item.uri in selectedForPdf
                     GalleryThumbTile(
                         photo = item,
-                        isSelected = isSelected,
-                        multiSelectMode = multiSelectMode,
-                        onClick = {
-                            if (multiSelectMode) {
-                                selectedForPdf = if (isSelected) selectedForPdf - item.uri else selectedForPdf + item.uri
-                            } else {
-                                inspectPhoto = item
-                            }
-                        }
+                        onClick = { inspectPhoto = item }
                     )
                 }
             }
@@ -327,8 +197,6 @@ fun RecentGalleryScreen(
 @Composable
 private fun GalleryThumbTile(
     photo: SavedGalleryPhoto,
-    isSelected: Boolean,
-    multiSelectMode: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -343,10 +211,6 @@ private fun GalleryThumbTile(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF1E293B))
-            .then(
-                if (isSelected) Modifier.border(3.dp, Color(0xFF14B8A6), RoundedCornerShape(10.dp))
-                else Modifier
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -359,22 +223,6 @@ private fun GalleryThumbTile(
             )
         } else {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFF14B8A6))
-        }
-
-        if (multiSelectMode) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(if (isSelected) Color(0xFF14B8A6) else Color(0x990F172A)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isSelected) {
-                    Icon(Icons.Rounded.CheckCircle, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-            }
         }
     }
 }

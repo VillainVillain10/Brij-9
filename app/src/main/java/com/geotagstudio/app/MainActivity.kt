@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,13 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -67,7 +63,7 @@ import org.osmdroid.config.Configuration
 
 private enum class HomeTab(val label: String, val icon: ImageVector) {
     STUDIO("Studio", Icons.Rounded.Home),
-    TOOLS("Tools", Icons.Rounded.Widgets),
+    COMPARE("Compare", Icons.Rounded.Compare),
     GALLERY("Gallery", Icons.Rounded.PhotoLibrary)
 }
 
@@ -75,8 +71,6 @@ private sealed interface AppScreen {
     data object Main : AppScreen
     data object Camera : AppScreen
     data class Editor(val uri: Uri) : AppScreen
-    data object Batch : AppScreen
-    data object Collage : AppScreen
 }
 
 class MainActivity : ComponentActivity() {
@@ -175,14 +169,11 @@ private fun GeoTagApp() {
                             onOpenCamera = { screen = AppScreen.Camera },
                             onImportGallery = { launchImporter("gallery") },
                             onImportOriginal = { launchImporter("document") },
-                            onOpenBatch = { screen = AppScreen.Batch },
-                            onOpenCollage = { screen = AppScreen.Collage }
+                            onOpenCompare = { currentTab = HomeTab.COMPARE }
                         )
-                        HomeTab.TOOLS -> ToolsHubTab(
-                            onOpenBatch = { screen = AppScreen.Batch },
-                            onOpenCollage = { screen = AppScreen.Collage },
-                            onOpenPdfGallery = { currentTab = HomeTab.GALLERY },
-                            onImportForExif = { launchImporter("document") }
+                        HomeTab.COMPARE -> CollageScreen(
+                            onOpenInEditor = { uri -> screen = AppScreen.Editor(uri) },
+                            showBackButton = false
                         )
                         HomeTab.GALLERY -> RecentGalleryScreen(
                             onOpenInEditor = { uri -> screen = AppScreen.Editor(uri) }
@@ -201,15 +192,6 @@ private fun GeoTagApp() {
             sourceUri = active.uri,
             onBack = { screen = AppScreen.Main }
         )
-
-        AppScreen.Batch -> BatchStampScreen(
-            onBack = { screen = AppScreen.Main }
-        )
-
-        AppScreen.Collage -> CollageScreen(
-            onOpenInEditor = { uri -> screen = AppScreen.Editor(uri) },
-            onBack = { screen = AppScreen.Main }
-        )
     }
 }
 
@@ -218,8 +200,7 @@ private fun StudioHomeTab(
     onOpenCamera: () -> Unit,
     onImportGallery: () -> Unit,
     onImportOriginal: () -> Unit,
-    onOpenBatch: () -> Unit,
-    onOpenCollage: () -> Unit
+    onOpenCompare: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -241,14 +222,14 @@ private fun StudioHomeTab(
         Spacer(Modifier.height(16.dp))
 
         Text(
-            text = "GeoTag Studio Pro",
+            text = "GeoTag Studio",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Live GPS camera, Hybrid satellite maps, saved presets, batch stamping, Before/After collages, EXIF/privacy tools, and PDF reports.",
+            text = "Live GPS camera, Hybrid satellite maps, saved presets, and Before / After comparison collages.",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFF94A3B8),
             textAlign = TextAlign.Center
@@ -287,129 +268,40 @@ private fun StudioHomeTab(
 
         Spacer(Modifier.height(18.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            QuickActionCard(
-                title = "Batch Stamp",
-                subtitle = "Up to 30 photos",
-                icon = Icons.Rounded.Collections,
-                onClick = onOpenBatch,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionCard(
-                title = "Before / After",
-                subtitle = "Split collage",
-                icon = Icons.Rounded.Compare,
-                onClick = onOpenCollage,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickActionCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF1E293B),
-        modifier = modifier.clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1E293B),
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenCompare)
         ) {
-            Icon(icon, contentDescription = null, tint = Color(0xFF5EEAD4), modifier = Modifier.size(24.dp))
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color(0xFF94A3B8), style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun ToolsHubTab(
-    onOpenBatch: () -> Unit,
-    onOpenCollage: () -> Unit,
-    onOpenPdfGallery: () -> Unit,
-    onImportForExif: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Pro Workflow Tools",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-        Text(
-            text = "All tools work 100% free & offline-friendly with zero watermarks or ads.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF94A3B8)
-        )
-
-        ToolRowCard(
-            title = "Batch Photo Stamping",
-            description = "Stamp up to 30 photos at once using each photo's EXIF or one saved Location Preset, with optional auto-increment numbering (#01, #02...).",
-            icon = Icons.Rounded.Collections,
-            onClick = onOpenBatch
-        )
-        ToolRowCard(
-            title = "Before / After Comparison Collage",
-            description = "Combine two photos side-by-side or top-to-bottom with auto EXIF timestamps, custom badges, and optional GPS stamp.",
-            icon = Icons.Rounded.Compare,
-            onClick = onOpenCollage
-        )
-        ToolRowCard(
-            title = "Multi-Photo PDF Report Generator",
-            description = "Select stamped photos from your Recent Gallery to build a clean multi-page A4 PDF report with GPS, Plus Code, UTM, and Google Maps links.",
-            icon = Icons.Rounded.PictureAsPdf,
-            onClick = onOpenPdfGallery
-        )
-        ToolRowCard(
-            title = "EXIF-Only & Privacy Stripper",
-            description = "Pick any photo to inject invisible GPS/date EXIF tags for Google Photos, or strip all hidden location & camera metadata completely.",
-            icon = Icons.Rounded.FolderOpen,
-            onClick = onImportForExif
-        )
-    }
-}
-
-@Composable
-private fun ToolRowCard(
-    title: String,
-    description: String,
-    icon: ImageVector,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF1E293B),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF134E4A),
-                modifier = Modifier.size(46.dp)
+            Row(
+                modifier = Modifier.padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(icon, contentDescription = null, tint = Color(0xFF5EEAD4), modifier = Modifier.padding(11.dp))
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(description, color = Color(0xFF94A3B8), style = MaterialTheme.typography.bodySmall)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF134E4A),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Compare,
+                        contentDescription = null,
+                        tint = Color(0xFF5EEAD4),
+                        modifier = Modifier.padding(11.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Before / After Comparison",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Combine two photos side-by-side or top-to-bottom with custom badges & GPS stamp",
+                        color = Color(0xFF94A3B8),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }
