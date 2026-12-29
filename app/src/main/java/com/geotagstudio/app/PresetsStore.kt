@@ -30,6 +30,7 @@ object PresetsStore {
     private const val KEY_LAST_COORD_FMT = "last_coord_fmt"
     private const val KEY_LAST_NOTE1 = "last_note1"
     private const val KEY_LAST_COMPASS_CONE = "last_compass_cone"
+    private const val KEY_LAST_GOOGLE_LOGO = "last_google_logo"
     private const val KEY_GOOGLE_MAPS_API_KEY = "google_maps_api_key"
 
     private fun prefs(context: Context) =
@@ -165,6 +166,7 @@ object PresetsStore {
             .putString(KEY_LAST_COORD_FMT, data.coordinateFormat.name)
             .putString(KEY_LAST_NOTE1, data.noteLine1)
             .putBoolean(KEY_LAST_COMPASS_CONE, data.showMapCompassCone)
+            .putBoolean(KEY_LAST_GOOGLE_LOGO, data.showGoogleMapLogo)
             .apply()
     }
 
@@ -198,6 +200,7 @@ object PresetsStore {
             stampPosition = pos,
             coordinateFormat = coordFmt,
             showMapCompassCone = p.getBoolean(KEY_LAST_COMPASS_CONE, true),
+            showGoogleMapLogo = p.getBoolean(KEY_LAST_GOOGLE_LOGO, true),
             mapTileType = mapType,
             counterEnabled = counter.enabled,
             counterPrefix = counter.prefix,

@@ -276,9 +276,10 @@ private fun cardinalDirection(deg: Int): String {
 }
 
 /**
- * Fetches & caches Google Hybrid / Google Satellite (via official Google Maps Static API when
- * an API key is configured, with automatic Esri fallback), Esri Hybrid, Esri Satellite, or OSM Street
- * tiles, then renders the translucent blue directional compass cone and crisp red teardrop pin.
+ * Fetches & caches Hybrid Satellite (Satellite + Roads/Labels overlay, with optional Google Maps
+ * Static API Hybrid upgrade when an API key is configured), Satellite, or OSM Street tiles, then
+ * renders the translucent blue directional compass beam, crisp red teardrop pin, and the
+ * reference-style outlined Google map logo at the bottom-left.
  */
 suspend fun fetchMiniMapBitmap(
     context: Context,
@@ -289,23 +290,23 @@ suspend fun fetchMiniMapBitmap(
     widthPx: Int = 300,
     heightPx: Int = 340,
     showCompassCone: Boolean = true,
-    compassDegrees: Float? = null
+    compassDegrees: Float? = null,
+    showGoogleLogo: Boolean = true
 ): Bitmap? = withContext(Dispatchers.IO) {
     val safeLat = latitude.coerceIn(-85.0511, 85.0511)
     val safeZoom = zoom.coerceIn(2, 18)
 
-    // 1. Official Google Maps Static API path (scale=2 -> crisp 600x680 with authentic Google logo)
-    val isGoogleLayer = tileType == MapTileType.GOOGLE_HYBRID || tileType == MapTileType.GOOGLE_SATELLITE
-    if (isGoogleLayer) {
+    // Optional: If user configured a Google Maps Static API key and selected Hybrid Satellite,
+    // load official 2x Google Hybrid imagery (already includes the Google watermark).
+    if (tileType == MapTileType.HYBRID) {
         val apiKey = PresetsStore.loadGoogleMapsApiKey(context)
         if (apiKey.isNotBlank()) {
-            val mapTypeStr = if (tileType == MapTileType.GOOGLE_HYBRID) "hybrid" else "satellite"
             val googleBmp = fetchGoogleStaticMapBitmap(
                 context = context,
                 latitude = safeLat,
                 longitude = longitude,
                 zoom = safeZoom,
-                mapType = mapTypeStr,
+                mapType = "hybrid",
                 widthDp = widthPx,
                 heightDp = heightPx,
                 apiKey = apiKey
@@ -326,13 +327,7 @@ suspend fun fetchMiniMapBitmap(
         }
     }
 
-    // 2. Tile-based rendering (Esri Hybrid / Esri Satellite / OSM Street, or fallback if Google key is unset)
-    val effectiveType = when (tileType) {
-        MapTileType.GOOGLE_HYBRID -> MapTileType.HYBRID
-        MapTileType.GOOGLE_SATELLITE -> MapTileType.SATELLITE
-        else -> tileType
-    }
-
+    // Free tile-based rendering (Hybrid Satellite / Satellite / OSM Street) — works with zero API keys
     val n = 2.0.pow(safeZoom)
     val latRad = Math.toRadians(safeLat)
     val tileSize = 256
@@ -364,8 +359,8 @@ suspend fun fetchMiniMapBitmap(
             val drawX = (tx * tileSize - leftPixel).roundToInt().toFloat()
             val drawY = (ty * tileSize - topPixel).roundToInt().toFloat()
 
-            val baseFolder = if (effectiveType == MapTileType.STREET) "osm_street" else "esri_sat"
-            val baseUrl = if (effectiveType == MapTileType.STREET) {
+            val baseFolder = if (tileType == MapTileType.STREET) "osm_street" else "esri_sat"
+            val baseUrl = if (tileType == MapTileType.STREET) {
                 "https://tile.openstreetmap.org/$safeZoom/$wrappedX/$ty.png"
             } else {
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$safeZoom/$ty/$wrappedX"
@@ -378,7 +373,7 @@ suspend fun fetchMiniMapBitmap(
                 loadedAny = true
             }
 
-            if (effectiveType == MapTileType.HYBRID) {
+            if (tileType == MapTileType.HYBRID) {
                 val roadsUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$safeZoom/$ty/$wrappedX"
                 val roadsTile = loadCachedTileUrl(context, "esri_roads", safeZoom, wrappedX, ty, roadsUrl)
                 if (roadsTile != null) {
@@ -407,21 +402,52 @@ suspend fun fetchMiniMapBitmap(
     }
     drawTeardropPin(canvas, cx, cy, 1.15f)
 
-    val attrText = when (effectiveType) {
-        MapTileType.HYBRID -> "Esri Hybrid"
-        MapTileType.SATELLITE -> "Esri"
-        MapTileType.STREET -> "© OSM"
-        else -> "Esri"
+    if (showGoogleLogo) {
+        drawReferenceGoogleLogo(context, canvas, widthPx, heightPx)
+    } else {
+        val attrText = when (tileType) {
+            MapTileType.HYBRID -> "Hybrid"
+            MapTileType.SATELLITE -> "Satellite"
+            MapTileType.STREET -> "© OSM"
+        }
+        val attrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 22f
+            isFakeBoldText = true
+            setShadowLayer(4f, 0f, 1f, Color.BLACK)
+        }
+        canvas.drawText(attrText, 10f, heightPx - 12f, attrPaint)
     }
-    val attrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 22f
-        isFakeBoldText = true
-        setShadowLayer(4f, 0f, 1f, Color.BLACK)
-    }
-    canvas.drawText(attrText, 10f, heightPx - 12f, attrPaint)
 
     output
+}
+
+private fun drawReferenceGoogleLogo(
+    context: Context,
+    canvas: Canvas,
+    widthPx: Int,
+    heightPx: Int
+) {
+    val logoBmp = runCatching {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_map_google_logo)
+    }.getOrNull() ?: return
+
+    try {
+        val targetW = widthPx * 0.53f
+        val targetH = targetW * (logoBmp.height.toFloat() / logoBmp.width.toFloat().coerceAtLeast(1f))
+        val marginLeft = widthPx * 0.04f
+        val marginBottom = heightPx * 0.03f
+        val dst = RectF(
+            marginLeft,
+            heightPx - marginBottom - targetH,
+            marginLeft + targetW,
+            heightPx - marginBottom
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(logoBmp, null, dst, paint)
+    } finally {
+        logoBmp.recycle()
+    }
 }
 
 private fun fetchGoogleStaticMapBitmap(

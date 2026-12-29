@@ -200,7 +200,7 @@ fun CameraScreen(
                 humidity = weather?.humidity?.ifBlank { liveStamp.humidity } ?: liveStamp.humidity,
                 pressure = weather?.pressure?.ifBlank { liveStamp.pressure } ?: liveStamp.pressure
             )
-            liveMiniMap = fetchMiniMapBitmap(context, lat, lon, liveStamp.mapTileType, liveStamp.mapZoom, showCompassCone = liveStamp.showMapCompassCone, compassDegrees = parseCompassDegrees(liveStamp.compassText))
+            liveMiniMap = fetchMiniMapBitmap(context, lat, lon, liveStamp.mapTileType, liveStamp.mapZoom, showCompassCone = liveStamp.showMapCompassCone, compassDegrees = parseCompassDegrees(liveStamp.compassText), showGoogleLogo = liveStamp.showGoogleMapLogo)
         }
     }
 
@@ -379,7 +379,7 @@ fun CameraScreen(
                                 val lon = liveStamp.parsedLongitude()
                                 if (lat != null && lon != null) {
                                     scope.launch {
-                                        liveMiniMap = fetchMiniMapBitmap(context, lat, lon, liveStamp.mapTileType, liveStamp.mapZoom, showCompassCone = liveStamp.showMapCompassCone, compassDegrees = parseCompassDegrees(liveStamp.compassText))
+                                        liveMiniMap = fetchMiniMapBitmap(context, lat, lon, liveStamp.mapTileType, liveStamp.mapZoom, showCompassCone = liveStamp.showMapCompassCone, compassDegrees = parseCompassDegrees(liveStamp.compassText), showGoogleLogo = liveStamp.showGoogleMapLogo)
                                     }
                                 }
                             },
@@ -491,7 +491,7 @@ fun CameraScreen(
                                             val lat = snapData.parsedLatitude()
                                             val lon = snapData.parsedLongitude()
                                             val mapForSave = if (snapData.showMiniMap && lat != null && lon != null) {
-                                                liveMiniMap ?: fetchMiniMapBitmap(context, lat, lon, snapData.mapTileType, snapData.mapZoom, showCompassCone = snapData.showMapCompassCone, compassDegrees = parseCompassDegrees(snapData.compassText))
+                                                liveMiniMap ?: fetchMiniMapBitmap(context, lat, lon, snapData.mapTileType, snapData.mapZoom, showCompassCone = snapData.showMapCompassCone, compassDegrees = parseCompassDegrees(snapData.compassText), showGoogleLogo = snapData.showGoogleMapLogo)
                                             } else null
                                             val savedUri = if (decoded != null) {
                                                 val stamped = withContext(Dispatchers.Default) {

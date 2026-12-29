@@ -15,10 +15,8 @@ enum class StampStyle(val label: String) {
 }
 
 enum class MapTileType(val label: String) {
-    GOOGLE_HYBRID("Google Hybrid"),
-    GOOGLE_SATELLITE("Google Satellite"),
-    HYBRID("Esri Hybrid"),
-    SATELLITE("Esri Satellite"),
+    HYBRID("Hybrid Satellite"),
+    SATELLITE("Satellite"),
     STREET("OSM Street")
 }
 
@@ -87,6 +85,7 @@ data class GeoStampData(
     val flagCode: FlagCode = FlagCode.IN,
     val showMiniMap: Boolean = true,
     val showMapCompassCone: Boolean = true,
+    val showGoogleMapLogo: Boolean = true,
     val showAddress: Boolean = true,
     val showLatLong: Boolean = true,
     val showPlusCode: Boolean = false,

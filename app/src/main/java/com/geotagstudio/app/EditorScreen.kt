@@ -262,7 +262,7 @@ fun EditorScreen(
     val parsedLat = data.parsedLatitude()
     val parsedLon = data.parsedLongitude()
     val parsedBearing = parseCompassDegrees(data.compassText)
-    LaunchedEffect(parsedLat, parsedLon, data.showMiniMap, data.mapTileType, data.mapZoom, data.showMapCompassCone, parsedBearing, mapRefreshTick) {
+    LaunchedEffect(parsedLat, parsedLon, data.showMiniMap, data.mapTileType, data.mapZoom, data.showMapCompassCone, data.showGoogleMapLogo, parsedBearing, mapRefreshTick) {
         if (!data.showMiniMap || parsedLat == null || parsedLon == null) {
             miniMapBitmap = null
             return@LaunchedEffect
@@ -275,7 +275,8 @@ fun EditorScreen(
             tileType = data.mapTileType,
             zoom = data.mapZoom,
             showCompassCone = data.showMapCompassCone,
-            compassDegrees = parsedBearing
+            compassDegrees = parsedBearing,
+            showGoogleLogo = data.showGoogleMapLogo
         )
     }
 
@@ -371,7 +372,7 @@ fun EditorScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Paste your free-tier Google Maps Platform API key (with Maps Static API enabled — 10,000 free maps/month) to load official Google Hybrid & Google Satellite imagery with the Google logo.",
+                        "Optional: Paste a Google Maps Static API key to load official Google Hybrid satellite imagery on the Hybrid Satellite layer. Leave blank to use free Hybrid Satellite tiles with the Google logo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
@@ -626,7 +627,7 @@ fun EditorScreen(
                         }
                     }
 
-                    Text("Mini-Map Layer (Google / Esri Hybrid / OSM)", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Text("Mini-Map Layer & Overlays", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -639,50 +640,30 @@ fun EditorScreen(
                             )
                         }
                         FilterChip(
+                            selected = data.showGoogleMapLogo,
+                            onClick = { data = data.copy(showGoogleMapLogo = !data.showGoogleMapLogo) },
+                            label = { Text("Google Logo") }
+                        )
+                        FilterChip(
                             selected = data.showMapCompassCone,
                             onClick = { data = data.copy(showMapCompassCone = !data.showMapCompassCone) },
                             label = { Text("Blue Beam") }
                         )
-                    }
-
-                    if (data.mapTileType == MapTileType.GOOGLE_HYBRID || data.mapTileType == MapTileType.GOOGLE_SATELLITE) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (hasGoogleApiKey) Color(0xFF064E3B) else Color(0xFF1E293B),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        FilterChip(
+                            selected = hasGoogleApiKey,
+                            onClick = {
+                                googleApiKeyInput = PresetsStore.loadGoogleMapsApiKey(context)
+                                showGoogleKeyDialog = true
+                            },
+                            leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Key,
                                     contentDescription = null,
-                                    tint = if (hasGoogleApiKey) Color(0xFF6EE7B7) else Color(0xFFFDE68A),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (hasGoogleApiKey) "Google Maps Static API Active" else "Google API Key Not Set (Using Esri Fallback)",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = if (hasGoogleApiKey) "Official Google Hybrid/Satellite tiles enabled" else "Add a free Google Maps Static API key for official Google tiles",
-                                        color = Color(0xFFCBD5E1),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                OutlinedButton(onClick = {
-                                    googleApiKeyInput = PresetsStore.loadGoogleMapsApiKey(context)
-                                    showGoogleKeyDialog = true
-                                }) {
-                                    Text(if (hasGoogleApiKey) "Edit" else "Set Key")
-                                }
-                            }
-                        }
+                            },
+                            label = { Text(if (hasGoogleApiKey) "API Key Active" else "API Key") }
+                        )
                     }
 
                     Text("Stamp Position & Coordinate Format", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
@@ -1280,7 +1261,8 @@ fun EditorScreen(
                                 tileType = data.mapTileType,
                                 zoom = data.mapZoom,
                                 showCompassCone = data.showMapCompassCone,
-                                compassDegrees = parsedBearing
+                                compassDegrees = parsedBearing,
+                                showGoogleLogo = data.showGoogleMapLogo
                             )
                         } else {
                             null

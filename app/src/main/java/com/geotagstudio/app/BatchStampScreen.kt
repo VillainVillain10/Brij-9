@@ -393,7 +393,7 @@ fun BatchStampScreen(
                             data.showMiniMap &&
                             sharedLat != null && sharedLon != null
                         ) {
-                            fetchMiniMapBitmap(context, sharedLat, sharedLon, data.mapTileType, data.mapZoom, showCompassCone = data.showMapCompassCone, compassDegrees = parseCompassDegrees(data.compassText))
+                            fetchMiniMapBitmap(context, sharedLat, sharedLon, data.mapTileType, data.mapZoom, showCompassCone = data.showMapCompassCone, compassDegrees = parseCompassDegrees(data.compassText), showGoogleLogo = data.showGoogleMapLogo)
                         } else null
 
                         for (uri in selectedUris) {
@@ -427,7 +427,7 @@ fun BatchStampScreen(
                                         flagCode = flag ?: itemData.flagCode
                                     )
                                     if (itemData.exportMode == ExportMode.STAMP_AND_EXIF && itemData.showMiniMap) {
-                                        itemMap = fetchMiniMapBitmap(context, exif.latitude, exif.longitude, itemData.mapTileType, itemData.mapZoom, showCompassCone = itemData.showMapCompassCone, compassDegrees = parseCompassDegrees(itemData.compassText))
+                                        itemMap = fetchMiniMapBitmap(context, exif.latitude, exif.longitude, itemData.mapTileType, itemData.mapZoom, showCompassCone = itemData.showMapCompassCone, compassDegrees = parseCompassDegrees(itemData.compassText), showGoogleLogo = itemData.showGoogleMapLogo)
                                     }
                                 }
 
