@@ -287,8 +287,8 @@ suspend fun fetchMiniMapBitmap(
     longitude: Double,
     tileType: MapTileType,
     zoom: Int = 16,
-    widthPx: Int = 300,
-    heightPx: Int = 340,
+    widthPx: Int = 420,
+    heightPx: Int = 460,
     showCompassCone: Boolean = true,
     compassDegrees: Float? = null,
     showGoogleLogo: Boolean = true
@@ -319,7 +319,7 @@ suspend fun fetchMiniMapBitmap(
                 val cx = mutable.width / 2f
                 val cy = mutable.height / 2f
                 if (showCompassCone) {
-                    drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, mutable.width * 0.34f)
+                    drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, mutable.width * 0.45f)
                 }
                 drawTeardropPin(canvas, cx, cy, 1.15f * pinScale)
                 return@withContext mutable
@@ -395,16 +395,17 @@ suspend fun fetchMiniMapBitmap(
         return@withContext null
     }
 
+    val pinScale = (widthPx / 300f).coerceIn(1.0f, 2.2f)
     val cx = widthPx / 2f
     val cy = heightPx / 2f
     if (showCompassCone) {
-        drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, widthPx * 0.36f)
+        drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, widthPx * 0.46f)
     }
-    drawTeardropPin(canvas, cx, cy, 1.15f)
+    drawTeardropPin(canvas, cx, cy, 1.15f * pinScale)
 
-    if (showGoogleLogo) {
-        drawReferenceGoogleLogo(context, canvas, widthPx, heightPx)
-    } else {
+    // Note: "Google" logo is drawn after cropping inside ImageGeoProcessor.drawMiniMapIntoRect
+    // so it is NEVER clipped on narrow or square mini-map boxes (Classic Pro / Classic Flag).
+    if (!showGoogleLogo) {
         val attrText = when (tileType) {
             MapTileType.HYBRID -> "Hybrid"
             MapTileType.SATELLITE -> "Satellite"
@@ -412,42 +413,14 @@ suspend fun fetchMiniMapBitmap(
         }
         val attrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 22f
+            textSize = 20f * pinScale
             isFakeBoldText = true
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
         }
-        canvas.drawText(attrText, 10f, heightPx - 12f, attrPaint)
+        canvas.drawText(attrText, 14f * pinScale, heightPx - 14f * pinScale, attrPaint)
     }
 
     output
-}
-
-private fun drawReferenceGoogleLogo(
-    context: Context,
-    canvas: Canvas,
-    widthPx: Int,
-    heightPx: Int
-) {
-    val logoBmp = runCatching {
-        BitmapFactory.decodeResource(context.resources, R.drawable.ic_map_google_logo)
-    }.getOrNull() ?: return
-
-    try {
-        val targetW = widthPx * 0.53f
-        val targetH = targetW * (logoBmp.height.toFloat() / logoBmp.width.toFloat().coerceAtLeast(1f))
-        val marginLeft = widthPx * 0.04f
-        val marginBottom = heightPx * 0.03f
-        val dst = RectF(
-            marginLeft,
-            heightPx - marginBottom - targetH,
-            marginLeft + targetW,
-            heightPx - marginBottom
-        )
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(logoBmp, null, dst, paint)
-    } finally {
-        logoBmp.recycle()
-    }
 }
 
 private fun fetchGoogleStaticMapBitmap(
@@ -512,7 +485,7 @@ private fun drawCompassBearingCone(
     bearingDegrees: Float,
     radius: Float
 ) {
-    val sweepAngle = 56f
+    val sweepAngle = 62f
     // Compass 0° = North (-90° in Android Canvas where 0° is East/right)
     val centerCanvasAngle = bearingDegrees - 90f
     val startAngle = centerCanvasAngle - sweepAngle / 2f
@@ -523,11 +496,12 @@ private fun drawCompassBearingCone(
             cy,
             radius,
             intArrayOf(
-                Color.argb(195, 45, 118, 245),
-                Color.argb(115, 66, 133, 244),
-                Color.argb(0, 66, 133, 244)
+                Color.argb(238, 37, 99, 235),
+                Color.argb(175, 59, 130, 246),
+                Color.argb(72, 96, 165, 250),
+                Color.argb(0, 96, 165, 250)
             ),
-            floatArrayOf(0f, 0.55f, 1f),
+            floatArrayOf(0f, 0.38f, 0.74f, 1f),
             Shader.TileMode.CLAMP
         )
     }

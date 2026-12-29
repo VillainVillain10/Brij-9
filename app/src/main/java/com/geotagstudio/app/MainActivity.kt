@@ -211,7 +211,7 @@ private fun StudioHomeTab(
         verticalArrangement = Arrangement.Center
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_stamp_logo),
+            painter = painterResource(id = R.drawable.ic_app_brand),
             contentDescription = "GeoTag Studio Icon",
             modifier = Modifier
                 .size(90.dp)

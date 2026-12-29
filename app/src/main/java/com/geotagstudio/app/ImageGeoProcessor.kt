@@ -214,16 +214,18 @@ fun renderStampedBitmap(
     source: Bitmap,
     data: GeoStampData,
     miniMap: Bitmap?,
-    logoBitmap: Bitmap?
+    logoBitmap: Bitmap?,
+    googleLogoBitmap: Bitmap? = null
 ): Bitmap {
     if (data.exportMode != ExportMode.STAMP_AND_EXIF) {
         return source.copy(Bitmap.Config.ARGB_8888, true)
     }
+    val mapLogo = if (data.showGoogleMapLogo) googleLogoBitmap else null
     return when (data.stampStyle) {
-        StampStyle.CLASSIC_CLEAN -> renderClassicCleanStamp(source, data, miniMap, logoBitmap)
-        StampStyle.CLASSIC_GPS -> renderClassicGpsStamp(source, data, miniMap, logoBitmap)
+        StampStyle.CLASSIC_CLEAN -> renderClassicCleanStamp(source, data, miniMap, logoBitmap, mapLogo)
+        StampStyle.CLASSIC_GPS -> renderClassicGpsStamp(source, data, miniMap, logoBitmap, mapLogo)
         StampStyle.DARK_CARD, StampStyle.LIGHT_CARD, StampStyle.MINIMAL_LINE ->
-            renderModernCardStamp(source, data, miniMap, logoBitmap)
+            renderModernCardStamp(source, data, miniMap, logoBitmap, mapLogo)
     }
 }
 
@@ -231,7 +233,8 @@ private fun renderClassicCleanStamp(
     source: Bitmap,
     data: GeoStampData,
     miniMap: Bitmap?,
-    logoBitmap: Bitmap?
+    logoBitmap: Bitmap?,
+    googleLogoBitmap: Bitmap?
 ): Bitmap {
     val result = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(result)
@@ -379,7 +382,7 @@ private fun renderClassicCleanStamp(
             val iconClip = Path().apply { addRoundRect(iconRect, 5f * s, 5f * s, Path.Direction.CW) }
             canvas.save()
             canvas.clipPath(iconClip)
-            canvas.drawBitmap(logoBitmap, null, iconRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            drawCenterCrop(canvas, logoBitmap, iconRect)
             canvas.restore()
             bx += bIconSize + bGap
         }
@@ -391,7 +394,7 @@ private fun renderClassicCleanStamp(
     // 2. Left Mini-Map Box
     if (showMap) {
         val mapRect = RectF(margin, cardTop, margin + mapW, cardBottom)
-        drawMiniMapIntoRect(canvas, mapRect, radius, miniMap, s)
+        drawMiniMapIntoRect(canvas, mapRect, radius, miniMap, googleLogoBitmap, s)
     }
 
     // 3. Main Card
@@ -454,7 +457,8 @@ private fun renderClassicGpsStamp(
     source: Bitmap,
     data: GeoStampData,
     miniMap: Bitmap?,
-    logoBitmap: Bitmap?
+    logoBitmap: Bitmap?,
+    googleLogoBitmap: Bitmap?
 ): Bitmap {
     val result = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(result)
@@ -606,7 +610,7 @@ private fun renderClassicGpsStamp(
             val iconClip = Path().apply { addRoundRect(iconRect, 5f * s, 5f * s, Path.Direction.CW) }
             canvas.save()
             canvas.clipPath(iconClip)
-            canvas.drawBitmap(logoBitmap, null, iconRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            drawCenterCrop(canvas, logoBitmap, iconRect)
             canvas.restore()
             bx += bIconSize + bGap
         }
@@ -617,7 +621,7 @@ private fun renderClassicGpsStamp(
 
     if (showMap) {
         val mapRect = RectF(margin, cardTop, margin + mapW, cardBottom)
-        drawMiniMapIntoRect(canvas, mapRect, radius, miniMap, s)
+        drawMiniMapIntoRect(canvas, mapRect, radius, miniMap, googleLogoBitmap, s)
     }
 
     val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
@@ -659,7 +663,7 @@ private fun renderClassicGpsStamp(
         val logoClip = Path().apply { addRoundRect(logoRect, 12f * s, 12f * s, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(logoClip)
-        canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.FILTER_BITMAP_FLAG))
+        drawCenterCrop(canvas, logoBitmap, logoRect)
         canvas.restore()
         rightY += logoSz + 16f * s
     }
@@ -724,7 +728,8 @@ private fun renderModernCardStamp(
     source: Bitmap,
     data: GeoStampData,
     miniMap: Bitmap?,
-    logoBitmap: Bitmap?
+    logoBitmap: Bitmap?,
+    googleLogoBitmap: Bitmap?
 ): Bitmap {
     val result = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(result)
@@ -881,7 +886,7 @@ private fun renderModernCardStamp(
     if (showMapBox) {
         val mapTop = cardTop + ((cardBottom - cardTop) - mapSize) / 2f
         val mapRect = RectF(cardLeft + pad, mapTop, cardLeft + pad + mapSize, mapTop + mapSize)
-        drawMiniMapIntoRect(canvas, mapRect, 14f * s, miniMap, s)
+        drawMiniMapIntoRect(canvas, mapRect, 14f * s, miniMap, googleLogoBitmap, s)
     }
 
     if (data.showStampLogo && logoBitmap != null) {
@@ -890,7 +895,7 @@ private fun renderModernCardStamp(
         val clip = Path().apply { addRoundRect(logoRect, 10f * s, 10f * s, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(clip)
-        canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.FILTER_BITMAP_FLAG))
+        drawCenterCrop(canvas, logoBitmap, logoRect)
         canvas.restore()
     }
 
@@ -912,6 +917,7 @@ private fun drawMiniMapIntoRect(
     mapRect: RectF,
     radius: Float,
     miniMap: Bitmap?,
+    googleLogoBitmap: Bitmap?,
     s: Float
 ) {
     val clipPath = Path().apply { addRoundRect(mapRect, radius, radius, Path.Direction.CW) }
@@ -930,6 +936,26 @@ private fun drawMiniMapIntoRect(
             RectF(mapRect.left, mapRect.top - dy, mapRect.right, mapRect.bottom + dy)
         }
         canvas.drawBitmap(miniMap, null, drawRect, Paint(Paint.FILTER_BITMAP_FLAG))
+
+        // Draw Google logo directly on the final mapRect so it is NEVER clipped in any template!
+        if (googleLogoBitmap != null && googleLogoBitmap.width > 0) {
+            val targetW = mapRect.width() * 0.52f
+            val targetH = targetW * (googleLogoBitmap.height.toFloat() / googleLogoBitmap.width.toFloat())
+            val padLeft = mapRect.width() * 0.055f
+            val padBottom = mapRect.height() * 0.045f
+            val logoDst = RectF(
+                mapRect.left + padLeft,
+                mapRect.bottom - padBottom - targetH,
+                mapRect.left + padLeft + targetW,
+                mapRect.bottom - padBottom
+            )
+            canvas.drawBitmap(
+                googleLogoBitmap,
+                null,
+                logoDst,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+        }
     } else {
         drawOfflineMapPlaceholder(canvas, mapRect, s)
     }

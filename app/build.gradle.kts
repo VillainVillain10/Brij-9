@@ -15,8 +15,8 @@ android {
         applicationId = "com.geotagstudio.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "4.5.0"
+        versionCode = 10
+        versionName = "4.6.0"
     }
 
     buildFeatures {

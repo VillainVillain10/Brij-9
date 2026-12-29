@@ -155,6 +155,9 @@ fun CameraScreen(
     val logoBitmap = remember {
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_stamp_logo)
     }
+    val googleMapLogoBitmap = remember {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_map_google_logo)
+    }
 
     // Keep live clock ticking every 15s inside viewfinder
     LaunchedEffect(Unit) {
@@ -396,6 +399,7 @@ fun CameraScreen(
             LiveCameraStampOverlay(
                 data = liveStamp,
                 miniMap = liveMiniMap,
+                googleLogoBitmap = if (PresetsStore.loadGoogleMapsApiKey(context).isNotBlank() && liveStamp.mapTileType == MapTileType.HYBRID) null else googleMapLogoBitmap,
                 modifier = Modifier
                     .align(if (isTop) Alignment.TopCenter else Alignment.BottomCenter)
                     .padding(
@@ -495,7 +499,7 @@ fun CameraScreen(
                                             } else null
                                             val savedUri = if (decoded != null) {
                                                 val stamped = withContext(Dispatchers.Default) {
-                                                    renderStampedBitmap(decoded, snapData, mapForSave, logoBitmap)
+                                                    renderStampedBitmap(decoded, snapData, mapForSave, logoBitmap, if (PresetsStore.loadGoogleMapsApiKey(context).isNotBlank() && snapData.mapTileType == MapTileType.HYBRID) null else googleMapLogoBitmap)
                                                 }
                                                 decoded.recycle()
                                                 val resUri = saveStampedJpegWithExif(context, stamped, snapData)
@@ -556,6 +560,7 @@ fun CameraScreen(
 private fun LiveCameraStampOverlay(
     data: GeoStampData,
     miniMap: Bitmap?,
+    googleLogoBitmap: Bitmap?,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -582,6 +587,17 @@ private fun LiveCameraStampOverlay(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
+                    if (data.showGoogleMapLogo && googleLogoBitmap != null) {
+                        Image(
+                            bitmap = googleLogoBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 4.dp, bottom = 3.dp)
+                                .fillMaxWidth(0.55f),
+                            contentScale = ContentScale.FillWidth
+                        )
+                    }
                 } else {
                     Text("GPS", color = Color(0xFF5EEAD4), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }

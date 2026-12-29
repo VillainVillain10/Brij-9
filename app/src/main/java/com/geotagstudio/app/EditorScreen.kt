@@ -121,6 +121,9 @@ fun EditorScreen(
     val defaultLogoBitmap = remember {
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_stamp_logo)
     }
+    val googleMapLogoBitmap = remember {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_map_google_logo)
+    }
 
     var fullBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
     var previewBaseBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
@@ -306,7 +309,7 @@ fun EditorScreen(
         val base = previewBaseBitmap ?: return@LaunchedEffect
         delay(90)
         val updated = withContext(Dispatchers.Default) {
-            renderStampedBitmap(base, data, miniMapBitmap, activeLogoBitmap)
+            renderStampedBitmap(base, data, miniMapBitmap, activeLogoBitmap, if (hasGoogleApiKey && data.mapTileType == MapTileType.HYBRID) null else googleMapLogoBitmap)
         }
         renderedPreview = updated
     }
@@ -443,7 +446,7 @@ fun EditorScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xF5050811))
+                    .background(Color(0xFF050811))
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
@@ -1578,7 +1581,7 @@ fun EditorScreen(
                             null
                         }
                         val outBmp = withContext(Dispatchers.Default) {
-                            renderStampedBitmap(bmp, exportData, mapForExport, activeLogoBitmap)
+                            renderStampedBitmap(bmp, exportData, mapForExport, activeLogoBitmap, if (hasGoogleApiKey && exportData.mapTileType == MapTileType.HYBRID) null else googleMapLogoBitmap)
                         }
                         val result = saveStampedJpegWithExif(context, outBmp, exportData)
                         outBmp.recycle()
