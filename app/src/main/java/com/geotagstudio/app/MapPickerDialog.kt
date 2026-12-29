@@ -200,17 +200,27 @@ fun MapPickerDialog(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 10.dp),
+                        .padding(top = 10.dp, start = 12.dp, end = 12.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xCC0F172A)
+                    color = Color(0xD90F172A)
                 ) {
                     val livePlus = PlusCodeUtil.encode(selectedLat, selectedLon)
-                    Text(
-                        text = "${formatCoord(selectedLat)}, ${formatCoord(selectedLon)}  •  $livePlus",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
+                    val dms = "${CoordinateFormatter.formatDms(selectedLat, true)} ${CoordinateFormatter.formatDms(selectedLon, false)}"
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "${formatCoord(selectedLat)}, ${formatCoord(selectedLon)}  •  $livePlus",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            text = dms,
+                            color = Color(0xFF5EEAD4),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
             }
 
@@ -228,7 +238,7 @@ fun MapPickerDialog(
                 }
                 Button(
                     onClick = {
-                        val zoomLevel = mapView.zoomLevelDouble.toInt().coerceIn(4, 18)
+                        val zoomLevel = mapView.zoomLevelDouble.toInt().coerceIn(13, 18)
                         onLocationPicked(selectedLat, selectedLon, zoomLevel)
                     },
                     modifier = Modifier.weight(1f)

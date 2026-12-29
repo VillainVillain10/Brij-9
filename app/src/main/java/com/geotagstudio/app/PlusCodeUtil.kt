@@ -2,10 +2,6 @@ package com.geotagstudio.app
 
 import kotlin.math.floor
 
-/**
- * Offline Open Location Code (Plus Code) 10-character encoder.
- * Produces exact standard codes such as 7M5258G4+2P for (13.175047, 80.30686).
- */
 object PlusCodeUtil {
     private const val ALPHABET = "23456789CFGHJMPQRVWX"
 

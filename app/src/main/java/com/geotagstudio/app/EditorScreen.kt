@@ -3,7 +3,6 @@ package com.geotagstudio.app
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -33,16 +32,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -59,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +88,13 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private enum class EditorTab(val label: String) {
+    STYLE("Style & Map"),
+    TAGS("Tags & Text"),
+    PRESETS("Presets"),
+    EXPORT("Export")
+}
+
 @Composable
 fun EditorScreen(
     sourceUri: Uri,
@@ -101,12 +115,23 @@ fun EditorScreen(
 
     val activeLogoBitmap = customLogoBitmap ?: defaultLogoBitmap
 
-    var data by remember(sourceUri) { mutableStateOf(GeoStampData()) }
+    var data by remember(sourceUri) { mutableStateOf(PresetsStore.loadPreferredStampBase(context)) }
+    var counterDailyReset by remember { mutableStateOf(PresetsStore.loadCounter(context).dailyReset) }
+    var presets by remember { mutableStateOf(PresetsStore.loadPresets(context)) }
+    var activeTab by remember { mutableStateOf(EditorTab.STYLE) }
+
     var isLoadingImage by remember(sourceUri) { mutableStateOf(true) }
     var isFetchingGeo by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isMakingPdf by remember { mutableStateOf(false) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
     var showMapPicker by remember { mutableStateOf(false) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var newPresetName by remember { mutableStateOf("") }
+    var showGoogleKeyDialog by remember { mutableStateOf(false) }
+    var googleApiKeyInput by remember { mutableStateOf(PresetsStore.loadGoogleMapsApiKey(context)) }
+    var hasGoogleApiKey by remember { mutableStateOf(googleApiKeyInput.isNotBlank()) }
+    var mapRefreshTick by remember { mutableIntStateOf(0) }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -133,9 +158,13 @@ fun EditorScreen(
         )
         val geo = reverseGeocode(context, lat, lon)
         val weather = fetchWeatherTelemetry(lat, lon)
+        val detectedFlag = detectFlagFromAddress(
+            "${geo?.title.orEmpty()} ${geo?.address.orEmpty()}"
+        )
         data = data.copy(
             placeTitle = geo?.title ?: data.placeTitle,
             address = geo?.address ?: data.address,
+            flagCode = detectedFlag ?: data.flagCode,
             temperature = weather?.temperature?.ifBlank { data.temperature } ?: data.temperature,
             windSpeed = weather?.windSpeed?.ifBlank { data.windSpeed } ?: data.windSpeed,
             humidity = weather?.humidity?.ifBlank { data.humidity } ?: data.humidity,
@@ -159,7 +188,7 @@ fun EditorScreen(
                 val now = System.currentTimeMillis()
                 data = data.copy(
                     timestampMillis = now,
-                    dateTimeText = formatClassicDate(now)
+                    dateTimeText = formatClassicDate(now, data.includeDayOfWeek)
                 )
                 populateFromCoordinates(
                     loc.latitude,
@@ -207,7 +236,7 @@ fun EditorScreen(
         }
         data = data.copy(
             timestampMillis = ts,
-            dateTimeText = formatClassicDate(ts),
+            dateTimeText = formatClassicDate(ts, data.includeDayOfWeek),
             latitude = exif.latitude?.let { formatCoord(it) } ?: "",
             longitude = exif.longitude?.let { formatCoord(it) } ?: "",
             plusCode = initialPlus,
@@ -232,24 +261,27 @@ fun EditorScreen(
 
     val parsedLat = data.parsedLatitude()
     val parsedLon = data.parsedLongitude()
-    LaunchedEffect(parsedLat, parsedLon, data.showMiniMap, data.mapTileType, data.mapZoom) {
+    val parsedBearing = parseCompassDegrees(data.compassText)
+    LaunchedEffect(parsedLat, parsedLon, data.showMiniMap, data.mapTileType, data.mapZoom, data.showMapCompassCone, parsedBearing, mapRefreshTick) {
         if (!data.showMiniMap || parsedLat == null || parsedLon == null) {
             miniMapBitmap = null
             return@LaunchedEffect
         }
-        delay(350)
+        delay(300)
         miniMapBitmap = fetchMiniMapBitmap(
             context = context,
             latitude = parsedLat,
             longitude = parsedLon,
             tileType = data.mapTileType,
-            zoom = data.mapZoom
+            zoom = data.mapZoom,
+            showCompassCone = data.showMapCompassCone,
+            compassDegrees = parsedBearing
         )
     }
 
     LaunchedEffect(previewBaseBitmap, data, miniMapBitmap, activeLogoBitmap) {
         val base = previewBaseBitmap ?: return@LaunchedEffect
-        delay(100)
+        delay(90)
         val updated = withContext(Dispatchers.Default) {
             renderStampedBitmap(base, data, miniMapBitmap, activeLogoBitmap)
         }
@@ -271,7 +303,7 @@ fun EditorScreen(
                         val newMillis = cal.timeInMillis
                         data = data.copy(
                             timestampMillis = newMillis,
-                            dateTimeText = formatClassicDate(newMillis)
+                            dateTimeText = formatClassicDate(newMillis, data.includeDayOfWeek)
                         )
                     },
                     cal.get(Calendar.HOUR_OF_DAY),
@@ -295,6 +327,85 @@ fun EditorScreen(
                 scope.launch { populateFromCoordinates(lat, lon, null) }
             },
             onDismiss = { showMapPicker = false }
+        )
+    }
+
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Save Location Preset") },
+            text = {
+                OutlinedTextField(
+                    value = newPresetName,
+                    onValueChange = { newPresetName = it },
+                    label = { Text("Preset Name (e.g. Office Gate, Site A)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val preset = data.toPreset(newPresetName)
+                        presets = PresetsStore.addPreset(context, preset)
+                        newPresetName = ""
+                        showSavePresetDialog = false
+                        Toast.makeText(context, "Preset '${preset.name}' saved!", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Save Preset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showGoogleKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showGoogleKeyDialog = false },
+            title = { Text("Google Maps Static API Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste your free-tier Google Maps Platform API key (with Maps Static API enabled — 10,000 free maps/month) to load official Google Hybrid & Google Satellite imagery with the Google logo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCBD5E1)
+                    )
+                    OutlinedTextField(
+                        value = googleApiKeyInput,
+                        onValueChange = { googleApiKeyInput = it },
+                        label = { Text("AIzaSy...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        PresetsStore.saveGoogleMapsApiKey(context, googleApiKeyInput)
+                        hasGoogleApiKey = googleApiKeyInput.trim().isNotEmpty()
+                        showGoogleKeyDialog = false
+                        mapRefreshTick++
+                        Toast.makeText(
+                            context,
+                            if (hasGoogleApiKey) "Google Maps API key saved!" else "Google Maps API key cleared",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text("Save Key")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGoogleKeyDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -351,7 +462,8 @@ fun EditorScreen(
                 contentAlignment = Alignment.Center
             ) {
                 when {
-                    isLoadingImage -> CircularProgressIndicator(color = Color(0xFF14B8A6))
+                    isLoadingImage || (previewBaseBitmap != null && renderedPreview == null) ->
+                        CircularProgressIndicator(color = Color(0xFF14B8A6))
                     renderedPreview != null -> Image(
                         bitmap = renderedPreview!!.asImageBitmap(),
                         contentDescription = "Stamped Preview",
@@ -359,6 +471,27 @@ fun EditorScreen(
                         contentScale = ContentScale.Fit
                     )
                     else -> Text("Unable to decode image", color = Color.White)
+                }
+
+                if (data.exportMode != ExportMode.STAMP_AND_EXIF) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xCC0F172A)
+                    ) {
+                        Text(
+                            text = if (data.exportMode == ExportMode.EXIF_ONLY) {
+                                "EXIF-Only Mode (No Visible Stamp)"
+                            } else {
+                                "Privacy Strip Mode (Clean Photo, Zero EXIF)"
+                            },
+                            color = Color(0xFFFDE68A),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -383,15 +516,15 @@ fun EditorScreen(
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.MyLocation, null, Modifier.size(18.dp))
+                    Icon(Icons.Rounded.MyLocation, null, Modifier.size(17.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Live GPS")
                 }
 
                 OutlinedButton(onClick = { showMapPicker = true }) {
-                    Icon(Icons.Rounded.Map, null, Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Map, null, Modifier.size(17.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("Pick on Map")
+                    Text("Pick Map")
                 }
 
                 OutlinedButton(
@@ -412,7 +545,7 @@ fun EditorScreen(
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.Cloud, null, Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Cloud, null, Modifier.size(17.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Weather")
                 }
@@ -432,386 +565,689 @@ fun EditorScreen(
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.Explore, null, Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Explore, null, Modifier.size(17.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Sensors")
                 }
 
                 OutlinedButton(onClick = { openDateTimePicker() }) {
-                    Icon(Icons.Rounded.Schedule, null, Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Schedule, null, Modifier.size(17.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Date/Time")
                 }
             }
 
-            // Stamp Template & Map Type
-            Text("Stamp Template & Map Type", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+            // 4-Tab Section Switcher
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StampStyle.entries.forEach { style ->
+                EditorTab.entries.forEach { tab ->
                     FilterChip(
-                        selected = data.stampStyle == style,
-                        onClick = { data = data.copy(stampStyle = style) },
-                        label = { Text(style.label) }
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MapTileType.entries.forEach { mapType ->
-                    FilterChip(
-                        selected = data.mapTileType == mapType,
-                        onClick = { data = data.copy(mapTileType = mapType) },
-                        label = { Text("${mapType.label} Map") }
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        label = { Text(tab.label, fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Normal) }
                     )
                 }
             }
 
-            // Tag Visibility Editing Options
-            Text("Tag Editing Options (Show / Hide)", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = data.showTopBadge,
-                    onClick = { data = data.copy(showTopBadge = !data.showTopBadge) },
-                    label = { Text("Top Badge") }
-                )
-                FilterChip(
-                    selected = data.showStampLogo,
-                    onClick = { data = data.copy(showStampLogo = !data.showStampLogo) },
-                    label = { Text("Stamp Icon") }
-                )
-                FilterChip(
-                    selected = data.showMiniMap,
-                    onClick = { data = data.copy(showMiniMap = !data.showMiniMap) },
-                    label = { Text("Mini-Map") }
-                )
-                FilterChip(
-                    selected = data.showAddress,
-                    onClick = { data = data.copy(showAddress = !data.showAddress) },
-                    label = { Text("Address") }
-                )
-                FilterChip(
-                    selected = data.showLatLong,
-                    onClick = { data = data.copy(showLatLong = !data.showLatLong) },
-                    label = { Text("Lat/Long") }
-                )
-                FilterChip(
-                    selected = data.showPlusCode,
-                    onClick = { data = data.copy(showPlusCode = !data.showPlusCode) },
-                    label = { Text("Plus Code") }
-                )
-                FilterChip(
-                    selected = data.showDateTime,
-                    onClick = { data = data.copy(showDateTime = !data.showDateTime) },
-                    label = { Text("Date/Time") }
-                )
-                FilterChip(
-                    selected = data.showNote,
-                    onClick = { data = data.copy(showNote = !data.showNote) },
-                    label = { Text("Notes") }
-                )
-                FilterChip(
-                    selected = data.showTelemetry,
-                    onClick = { data = data.copy(showTelemetry = !data.showTelemetry) },
-                    label = { Text("Weather") }
-                )
-                FilterChip(
-                    selected = data.showCompassMagnetic,
-                    onClick = { data = data.copy(showCompassMagnetic = !data.showCompassMagnetic) },
-                    label = { Text("Compass/µT") }
-                )
-            }
-
-            // Card Opacity Slider
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "Tag Card Opacity: ${(data.cardOpacity * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF94A3B8)
-                )
-                Slider(
-                    value = data.cardOpacity,
-                    onValueChange = { data = data.copy(cardOpacity = it) },
-                    valueRange = 0.35f..0.95f,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp)
-                )
-            }
-
-            // Badge & Icon Section
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1E293B),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            when (activeTab) {
+                EditorTab.STYLE -> {
+                    Text("Stamp Template", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (activeLogoBitmap != null) {
-                            Image(
-                                bitmap = activeLogoBitmap.asImageBitmap(),
-                                contentDescription = "Active Tag Icon",
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop
+                        StampStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = data.stampStyle == style,
+                                onClick = {
+                                    data = when (style) {
+                                        StampStyle.CLASSIC_CLEAN -> data.copy(
+                                            stampStyle = style,
+                                            showCountryFlag = true,
+                                            showPlusCode = false,
+                                            includeDayOfWeek = true,
+                                            dateTimeText = formatClassicDate(data.timestampMillis, true)
+                                        )
+                                        StampStyle.CLASSIC_GPS -> data.copy(
+                                            stampStyle = style,
+                                            showPlusCode = true,
+                                            includeDayOfWeek = false,
+                                            dateTimeText = formatClassicDate(data.timestampMillis, false)
+                                        )
+                                        else -> data.copy(stampStyle = style)
+                                    }
+                                },
+                                label = { Text(style.label) }
                             )
                         }
+                    }
+
+                    Text("Mini-Map Layer (Google / Esri Hybrid / OSM)", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MapTileType.entries.forEach { mapType ->
+                            FilterChip(
+                                selected = data.mapTileType == mapType,
+                                onClick = { data = data.copy(mapTileType = mapType) },
+                                label = { Text(mapType.label) }
+                            )
+                        }
+                        FilterChip(
+                            selected = data.showMapCompassCone,
+                            onClick = { data = data.copy(showMapCompassCone = !data.showMapCompassCone) },
+                            label = { Text("Blue Beam") }
+                        )
+                    }
+
+                    if (data.mapTileType == MapTileType.GOOGLE_HYBRID || data.mapTileType == MapTileType.GOOGLE_SATELLITE) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (hasGoogleApiKey) Color(0xFF064E3B) else Color(0xFF1E293B),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Key,
+                                    contentDescription = null,
+                                    tint = if (hasGoogleApiKey) Color(0xFF6EE7B7) else Color(0xFFFDE68A),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (hasGoogleApiKey) "Google Maps Static API Active" else "Google API Key Not Set (Using Esri Fallback)",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (hasGoogleApiKey) "Official Google Hybrid/Satellite tiles enabled" else "Add a free Google Maps Static API key for official Google tiles",
+                                        color = Color(0xFFCBD5E1),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                OutlinedButton(onClick = {
+                                    googleApiKeyInput = PresetsStore.loadGoogleMapsApiKey(context)
+                                    showGoogleKeyDialog = true
+                                }) {
+                                    Text(if (hasGoogleApiKey) "Edit" else "Set Key")
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Stamp Position & Coordinate Format", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StampPosition.entries.forEach { pos ->
+                            FilterChip(
+                                selected = data.stampPosition == pos,
+                                onClick = { data = data.copy(stampPosition = pos) },
+                                label = { Text("${pos.label} Card") }
+                            )
+                        }
+                        CoordinateFormat.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = data.coordinateFormat == fmt,
+                                onClick = { data = data.copy(coordinateFormat = fmt) },
+                                label = { Text(fmt.label) }
+                            )
+                        }
+                    }
+
+                    Text("Country Flag Icon", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FlagCode.entries.forEach { flag ->
+                            FilterChip(
+                                selected = data.flagCode == flag && (flag == FlagCode.NONE || data.showCountryFlag),
+                                onClick = {
+                                    data = data.copy(
+                                        flagCode = flag,
+                                        showCountryFlag = flag != FlagCode.NONE
+                                    )
+                                },
+                                label = { Text(flag.label) }
+                            )
+                        }
+                    }
+
+                    // Sliders Card (Text Size, Map Zoom, Card Opacity)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E293B),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Text Size: ${(data.textScale * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFCBD5E1)
+                            )
+                            Slider(
+                                value = data.textScale,
+                                onValueChange = { data = data.copy(textScale = it) },
+                                valueRange = 0.75f..1.35f
+                            )
+
+                            Text(
+                                "Mini-Map Zoom: ${data.mapZoom}x",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFCBD5E1)
+                            )
+                            Slider(
+                                value = data.mapZoom.toFloat(),
+                                onValueChange = { data = data.copy(mapZoom = it.roundToInt().coerceIn(13, 18)) },
+                                valueRange = 13f..18f,
+                                steps = 4
+                            )
+
+                            Text(
+                                "Card Opacity: ${(data.cardOpacity * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFCBD5E1)
+                            )
+                            Slider(
+                                value = data.cardOpacity,
+                                onValueChange = { data = data.copy(cardOpacity = it) },
+                                valueRange = 0.35f..0.95f
+                            )
+                        }
+                    }
+                }
+
+                EditorTab.TAGS -> {
+                    Text("Show / Hide Tag Elements", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(selected = data.showTopBadge, onClick = { data = data.copy(showTopBadge = !data.showTopBadge) }, label = { Text("Top Badge") })
+                        FilterChip(selected = data.showStampLogo, onClick = { data = data.copy(showStampLogo = !data.showStampLogo) }, label = { Text("Stamp Icon") })
+                        FilterChip(selected = data.showMiniMap, onClick = { data = data.copy(showMiniMap = !data.showMiniMap) }, label = { Text("Mini-Map") })
+                        FilterChip(selected = data.showAddress, onClick = { data = data.copy(showAddress = !data.showAddress) }, label = { Text("Address") })
+                        FilterChip(selected = data.showLatLong, onClick = { data = data.copy(showLatLong = !data.showLatLong) }, label = { Text("Coords") })
+                        FilterChip(selected = data.showPlusCode, onClick = { data = data.copy(showPlusCode = !data.showPlusCode) }, label = { Text("Plus Code") })
+                        FilterChip(selected = data.showDateTime, onClick = { data = data.copy(showDateTime = !data.showDateTime) }, label = { Text("Date/Time") })
+                        FilterChip(
+                            selected = data.includeDayOfWeek,
+                            onClick = {
+                                val nextDay = !data.includeDayOfWeek
+                                data = data.copy(
+                                    includeDayOfWeek = nextDay,
+                                    dateTimeText = formatClassicDate(data.timestampMillis, nextDay)
+                                )
+                            },
+                            label = { Text("Day Name") }
+                        )
+                        FilterChip(selected = data.showNote, onClick = { data = data.copy(showNote = !data.showNote) }, label = { Text("Notes") })
+                        FilterChip(selected = data.showTelemetry, onClick = { data = data.copy(showTelemetry = !data.showTelemetry) }, label = { Text("Weather") })
+                        FilterChip(selected = data.showCompassMagnetic, onClick = { data = data.copy(showCompassMagnetic = !data.showCompassMagnetic) }, label = { Text("Compass/µT") })
+                    }
+
+                    // Badge & Icon Card
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E293B),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (activeLogoBitmap != null) {
+                                    Image(
+                                        bitmap = activeLogoBitmap.asImageBitmap(),
+                                        contentDescription = "Active Tag Icon",
+                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = data.badgeTitle,
+                                    onValueChange = { data = data.copy(badgeTitle = it) },
+                                    label = { Text("Badge Header Tag") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("GPS Map Camera", "GeoTag Studio").forEach { preset ->
+                                    FilterChip(
+                                        selected = data.badgeTitle == preset,
+                                        onClick = { data = data.copy(badgeTitle = preset) },
+                                        label = { Text(preset) }
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Image, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Change Icon")
+                                }
+                                if (customLogoBitmap != null) {
+                                    TextButton(onClick = { customLogoBitmap = null }) {
+                                        Icon(Icons.Rounded.RestartAlt, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.size(4.dp))
+                                        Text("Reset")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = data.placeTitle,
+                        onValueChange = { data = data.copy(placeTitle = it) },
+                        label = { Text("City / Place Title") },
+                        placeholder = { Text("Chennai, Tamil Nadu, India") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = data.address,
+                        onValueChange = { data = data.copy(address = it) },
+                        label = { Text("Full Address") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
-                            value = data.badgeTitle,
-                            onValueChange = { data = data.copy(badgeTitle = it) },
-                            label = { Text("Badge Header Tag") },
+                            value = data.latitude,
+                            onValueChange = { newLat ->
+                                val next = data.copy(latitude = newLat)
+                                val pLat = next.parsedLatitude()
+                                val pLon = next.parsedLongitude()
+                                data = if (pLat != null && pLon != null) {
+                                    next.copy(plusCode = PlusCodeUtil.encode(pLat, pLon))
+                                } else next
+                            },
+                            label = { Text("Latitude") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = data.longitude,
+                            onValueChange = { newLon ->
+                                val next = data.copy(longitude = newLon)
+                                val pLat = next.parsedLatitude()
+                                val pLon = next.parsedLongitude()
+                                data = if (pLat != null && pLon != null) {
+                                    next.copy(plusCode = PlusCodeUtil.encode(pLat, pLon))
+                                } else next
+                            },
+                            label = { Text("Longitude") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = data.plusCode,
+                            onValueChange = { data = data.copy(plusCode = it) },
+                            label = { Text("Plus Code") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.6f)
+                        )
+                        OutlinedTextField(
+                            value = data.altitude,
+                            onValueChange = { data = data.copy(altitude = it) },
+                            label = { Text("Altitude (m)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(0.4f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = data.dateTimeText,
+                        onValueChange = { data = data.copy(dateTimeText = it) },
+                        label = { Text("Date & Time Stamp") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = data.noteLine1,
+                            onValueChange = { data = data.copy(noteLine1 = it) },
+                            label = { Text("Note Line 1") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = data.noteLine2,
+                            onValueChange = { data = data.copy(noteLine2 = it) },
+                            label = { Text("Note Line 2 / ID") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                logoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+
+                    Text("Weather & Sensor Tags (Classic Pro)", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(value = data.temperature, onValueChange = { data = data.copy(temperature = it) }, label = { Text("Temp") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = data.windSpeed, onValueChange = { data = data.copy(windSpeed = it) }, label = { Text("Wind") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(value = data.humidity, onValueChange = { data = data.copy(humidity = it) }, label = { Text("Humidity") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = data.pressure, onValueChange = { data = data.copy(pressure = it) }, label = { Text("Pressure") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(value = data.compassText, onValueChange = { data = data.copy(compassText = it) }, label = { Text("Compass") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = data.magneticField, onValueChange = { data = data.copy(magneticField = it) }, label = { Text("Magnetic") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+
+                EditorTab.PRESETS -> {
+                    // Saved Location Profiles
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E293B),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Saved Location Profiles", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Button(onClick = {
+                                    newPresetName = data.placeTitle.take(28)
+                                    showSavePresetDialog = true
+                                }) {
+                                    Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Save Current")
+                                }
+                            }
+
+                            if (presets.isEmpty()) {
+                                Text(
+                                    "Save your frequently used places (address, coordinates, flag, note) to apply them in 1 tap here, inside Camera, and in Batch mode.",
+                                    color = Color(0xFF94A3B8),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                presets.forEach { preset ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF0F172A),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Bookmark, null, tint = Color(0xFF5EEAD4), modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(preset.name, color = Color.White, fontWeight = FontWeight.Medium)
+                                                Text(
+                                                    preset.address.ifBlank { "${preset.latitude}, ${preset.longitude}" },
+                                                    color = Color(0xFF94A3B8),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            OutlinedButton(onClick = {
+                                                data = data.applyPreset(preset)
+                                                Toast.makeText(context, "Applied '${preset.name}'", Toast.LENGTH_SHORT).show()
+                                            }) {
+                                                Text("Apply")
+                                            }
+                                            IconButton(onClick = {
+                                                presets = PresetsStore.deletePreset(context, preset.id)
+                                            }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = Color(0xFFF87171))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Auto-Increment Counter Card
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E293B),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Auto-Increment Counter Tag", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Appends sequential number (e.g. ${data.counterPrefix}${String.format(Locale.US, "%02d", data.counterNumber)}) on save",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                }
+                                Switch(
+                                    checked = data.counterEnabled,
+                                    onCheckedChange = { enabled ->
+                                        data = data.copy(counterEnabled = enabled)
+                                        PresetsStore.saveCounter(
+                                            context,
+                                            CounterConfig(enabled, data.counterPrefix, data.counterNumber, counterDailyReset)
+                                        )
+                                    }
                                 )
                             }
-                        ) {
-                            Icon(Icons.Rounded.Image, null, Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Change Icon")
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = data.counterPrefix,
+                                    onValueChange = { pfx ->
+                                        data = data.copy(counterPrefix = pfx)
+                                        PresetsStore.saveCounter(
+                                            context,
+                                            CounterConfig(data.counterEnabled, pfx, data.counterNumber, counterDailyReset)
+                                        )
+                                    },
+                                    label = { Text("Prefix") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                                OutlinedTextField(
+                                    value = data.counterNumber.toString(),
+                                    onValueChange = { raw ->
+                                        val parsed = raw.filter { it.isDigit() }.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                        data = data.copy(counterNumber = parsed)
+                                        PresetsStore.saveCounter(
+                                            context,
+                                            CounterConfig(data.counterEnabled, data.counterPrefix, parsed, counterDailyReset)
+                                        )
+                                    },
+                                    label = { Text("Next #") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(0.7f)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Switch(
+                                        checked = counterDailyReset,
+                                        onCheckedChange = { daily ->
+                                            counterDailyReset = daily
+                                            PresetsStore.saveCounter(
+                                                context,
+                                                CounterConfig(data.counterEnabled, data.counterPrefix, data.counterNumber, daily)
+                                            )
+                                        }
+                                    )
+                                    Text("Auto-reset daily", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall)
+                                }
+                                OutlinedButton(onClick = {
+                                    data = data.copy(counterNumber = 1)
+                                    PresetsStore.saveCounter(
+                                        context,
+                                        CounterConfig(data.counterEnabled, data.counterPrefix, 1, counterDailyReset)
+                                    )
+                                }) {
+                                    Icon(Icons.Rounded.RestartAlt, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Reset #01")
+                                }
+                            }
                         }
-                        if (customLogoBitmap != null) {
-                            TextButton(onClick = { customLogoBitmap = null }) {
-                                Icon(Icons.Rounded.RestartAlt, null, Modifier.size(16.dp))
-                                Spacer(Modifier.size(4.dp))
-                                Text("Reset App Icon")
+                    }
+                }
+
+                EditorTab.EXPORT -> {
+                    Text("Export & Privacy Mode", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ExportMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = data.exportMode == mode,
+                                onClick = { data = data.copy(exportMode = mode) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E293B),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val modeDesc = when (data.exportMode) {
+                                ExportMode.STAMP_AND_EXIF -> "Draws the visible GPS stamp card on the photo AND embeds coordinates/date in JPEG EXIF."
+                                ExportMode.EXIF_ONLY -> "Keeps the photo completely clean (no visible overlay) while injecting your chosen GPS, altitude, and date into EXIF so Google Photos pins it accurately."
+                                ExportMode.PRIVACY_STRIP -> "Exports a clean photo with NO visible stamp and strips all hidden GPS, device, and timestamp EXIF metadata for safe public sharing."
+                            }
+                            Text(modeDesc, color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall)
+
+                            if (data.exportMode == ExportMode.STAMP_AND_EXIF) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Embed Hidden EXIF Metadata", color = Color.White, fontWeight = FontWeight.Medium)
+                                        Text("Writes GPS, altitude & timestamp into saved JPEG", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+                                    }
+                                    Switch(checked = data.writeExif, onCheckedChange = { data = data.copy(writeExif = it) })
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Manual Location & Address Fields
-            Text("Location & Address Tags", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
-
-            OutlinedTextField(
-                value = data.placeTitle,
-                onValueChange = { data = data.copy(placeTitle = it) },
-                label = { Text("City / Place Title") },
-                placeholder = { Text("Chennai, Tamil Nadu, India") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = data.address,
-                onValueChange = { data = data.copy(address = it) },
-                label = { Text("Full Address") },
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.latitude,
-                    onValueChange = { newLat ->
-                        val next = data.copy(latitude = newLat)
-                        val pLat = next.parsedLatitude()
-                        val pLon = next.parsedLongitude()
-                        data = if (pLat != null && pLon != null) {
-                            next.copy(plusCode = PlusCodeUtil.encode(pLat, pLon))
-                        } else next
-                    },
-                    label = { Text("Latitude") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = data.longitude,
-                    onValueChange = { newLon ->
-                        val next = data.copy(longitude = newLon)
-                        val pLat = next.parsedLatitude()
-                        val pLon = next.parsedLongitude()
-                        data = if (pLat != null && pLon != null) {
-                            next.copy(plusCode = PlusCodeUtil.encode(pLat, pLon))
-                        } else next
-                    },
-                    label = { Text("Longitude") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.plusCode,
-                    onValueChange = { data = data.copy(plusCode = it) },
-                    label = { Text("Plus Code") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.6f)
-                )
-                OutlinedTextField(
-                    value = data.altitude,
-                    onValueChange = { data = data.copy(altitude = it) },
-                    label = { Text("Altitude (m)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(0.4f)
-                )
-            }
-
-            OutlinedTextField(
-                value = data.dateTimeText,
-                onValueChange = { data = data.copy(dateTimeText = it) },
-                label = { Text("Date & Time Stamp") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Custom Notes
-            Text("Custom Note Tags", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.noteLine1,
-                    onValueChange = { data = data.copy(noteLine1 = it) },
-                    label = { Text("Note Line 1") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = data.noteLine2,
-                    onValueChange = { data = data.copy(noteLine2 = it) },
-                    label = { Text("Note Line 2 / ID") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Weather & Sensor Tags
-            Text("Weather & Sensor Tags", style = MaterialTheme.typography.labelLarge, color = Color(0xFF94A3B8))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.temperature,
-                    onValueChange = { data = data.copy(temperature = it) },
-                    label = { Text("Temp") },
-                    placeholder = { Text("29.28° C") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = data.windSpeed,
-                    onValueChange = { data = data.copy(windSpeed = it) },
-                    label = { Text("Wind") },
-                    placeholder = { Text("1.62 km/h") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.humidity,
-                    onValueChange = { data = data.copy(humidity = it) },
-                    label = { Text("Humidity") },
-                    placeholder = { Text("71%") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = data.pressure,
-                    onValueChange = { data = data.copy(pressure = it) },
-                    label = { Text("Pressure") },
-                    placeholder = { Text("1012 hpa") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = data.compassText,
-                    onValueChange = { data = data.copy(compassText = it) },
-                    label = { Text("Compass") },
-                    placeholder = { Text("190° S") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = data.magneticField,
-                    onValueChange = { data = data.copy(magneticField = it) },
-                    label = { Text("Magnetic") },
-                    placeholder = { Text("51.0 µT") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Hidden EXIF Switch
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1E293B),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Write Hidden EXIF Metadata", color = Color.White, fontWeight = FontWeight.Medium)
-                        Text(
-                            "Embeds GPS, altitude, and timestamp in saved JPEG",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF94A3B8)
-                        )
-                    }
-                    Switch(
-                        checked = data.writeExif,
-                        onCheckedChange = { data = data.copy(writeExif = it) }
-                    )
-                }
-            }
-
+            // Post-Save Actions Card (WhatsApp + Map Link, General Share, 1-Tap PDF)
             if (savedUri != null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF064E3B),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF6EE7B7))
-                        Text(
-                            "Saved to Pictures/GeoTagStudio",
-                            color = Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "image/jpeg"
-                                putExtra(Intent.EXTRA_STREAM, savedUri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF6EE7B7))
+                            Text(
+                                "Saved to Pictures/GeoTagStudio",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(onClick = {
+                                sharePhotoWithMapLink(
+                                    context = context,
+                                    photoUri = savedUri!!,
+                                    title = data.placeTitle,
+                                    address = data.address,
+                                    lat = parsedLat,
+                                    lon = parsedLon,
+                                    dateText = data.dateTimeText,
+                                    preferWhatsApp = true
+                                )
+                            }) {
+                                Icon(Icons.Rounded.Send, null, Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("WhatsApp + Map")
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Geo-Tagged Photo"))
-                        }) {
-                            Icon(Icons.Rounded.Share, null, Modifier.size(16.dp))
-                            Spacer(Modifier.size(4.dp))
-                            Text("Share")
+                            OutlinedButton(onClick = {
+                                sharePhotoWithMapLink(
+                                    context = context,
+                                    photoUri = savedUri!!,
+                                    title = data.placeTitle,
+                                    address = data.address,
+                                    lat = parsedLat,
+                                    lon = parsedLon,
+                                    dateText = data.dateTimeText,
+                                    preferWhatsApp = false
+                                )
+                            }) {
+                                Icon(Icons.Rounded.Share, null, Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Share")
+                            }
+                            OutlinedButton(
+                                enabled = !isMakingPdf,
+                                onClick = {
+                                    scope.launch {
+                                        isMakingPdf = true
+                                        val pdf = generatePdfReport(
+                                            context = context,
+                                            items = listOf(PdfPhotoItem(savedUri!!, data.placeTitle.ifBlank { "GeoTag Photo" })),
+                                            reportTitle = data.placeTitle.ifBlank { "GeoTag Photo Report" },
+                                            reportSubtitle = data.noteLine1
+                                        )
+                                        isMakingPdf = false
+                                        if (pdf != null) sharePdfUri(context, pdf, "GeoTag Report")
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (isMakingPdf) "PDF..." else "PDF")
+                            }
                         }
                     }
                 }
@@ -833,29 +1269,40 @@ fun EditorScreen(
                     val bmp = fullBitmap ?: return@Button
                     scope.launch {
                         isSaving = true
-                        val mapForExport = if (data.showMiniMap && parsedLat != null && parsedLon != null) {
+                        PresetsStore.savePreferredDefaults(context, data)
+                        val mapForExport = if (data.exportMode == ExportMode.STAMP_AND_EXIF &&
+                            data.showMiniMap && parsedLat != null && parsedLon != null
+                        ) {
                             miniMapBitmap ?: fetchMiniMapBitmap(
-                                context,
-                                parsedLat,
-                                parsedLon,
-                                data.mapTileType,
-                                data.mapZoom
+                                context = context,
+                                latitude = parsedLat,
+                                longitude = parsedLon,
+                                tileType = data.mapTileType,
+                                zoom = data.mapZoom,
+                                showCompassCone = data.showMapCompassCone,
+                                compassDegrees = parsedBearing
                             )
                         } else {
                             null
                         }
-                        val stampedFull = withContext(Dispatchers.Default) {
+                        val outBmp = withContext(Dispatchers.Default) {
                             renderStampedBitmap(bmp, data, mapForExport, activeLogoBitmap)
                         }
-                        val result = saveStampedJpegWithExif(context, stampedFull, data)
-                        stampedFull.recycle()
+                        val result = saveStampedJpegWithExif(context, outBmp, data)
+                        outBmp.recycle()
                         isSaving = false
                         savedUri = result
-                        Toast.makeText(
-                            context,
-                            if (result != null) "Photo saved with stamp & EXIF!" else "Save failed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        if (result != null) {
+                            val nextCfg = PresetsStore.incrementCounterIfEnabled(context)
+                            data = data.copy(counterNumber = nextCfg.nextNumber)
+                        }
+                        val msg = when {
+                            result == null -> "Save failed"
+                            data.exportMode == ExportMode.EXIF_ONLY -> "Saved clean photo with EXIF!"
+                            data.exportMode == ExportMode.PRIVACY_STRIP -> "Saved privacy-stripped photo!"
+                            else -> "Photo saved with stamp & EXIF!"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 },
                 modifier = Modifier
@@ -869,11 +1316,16 @@ fun EditorScreen(
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.size(8.dp))
-                    Text("Saving JPEG + EXIF...")
+                    Text("Exporting...")
                 } else {
                     Icon(Icons.Rounded.Save, null, Modifier.size(20.dp))
                     Spacer(Modifier.size(8.dp))
-                    Text("Save Stamped Photo")
+                    val btnLabel = when (data.exportMode) {
+                        ExportMode.STAMP_AND_EXIF -> "Save Stamped Photo"
+                        ExportMode.EXIF_ONLY -> "Save EXIF-Only Photo"
+                        ExportMode.PRIVACY_STRIP -> "Save Stripped Clean Photo"
+                    }
+                    Text(btnLabel)
                 }
             }
         }

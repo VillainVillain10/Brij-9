@@ -10,7 +10,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -31,6 +33,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -42,7 +45,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-const val OSM_USER_AGENT = "GeoTagStudio/2.0 (com.geotagstudio.app)"
+const val OSM_USER_AGENT = "GeoTagStudio/4.0 (com.geotagstudio.app)"
 
 data class ReverseGeocodeResult(
     val title: String,
@@ -273,8 +276,9 @@ private fun cardinalDirection(deg: Int): String {
 }
 
 /**
- * Fetches & caches Satellite (Esri World Imagery) or Street (OpenStreetMap) tiles
- * and renders a crisp mini-map bitmap with a classic red teardrop pin.
+ * Fetches & caches Google Hybrid / Google Satellite (via official Google Maps Static API when
+ * an API key is configured, with automatic Esri fallback), Esri Hybrid, Esri Satellite, or OSM Street
+ * tiles, then renders the translucent blue directional compass cone and crisp red teardrop pin.
  */
 suspend fun fetchMiniMapBitmap(
     context: Context,
@@ -283,10 +287,52 @@ suspend fun fetchMiniMapBitmap(
     tileType: MapTileType,
     zoom: Int = 16,
     widthPx: Int = 300,
-    heightPx: Int = 340
+    heightPx: Int = 340,
+    showCompassCone: Boolean = true,
+    compassDegrees: Float? = null
 ): Bitmap? = withContext(Dispatchers.IO) {
     val safeLat = latitude.coerceIn(-85.0511, 85.0511)
     val safeZoom = zoom.coerceIn(2, 18)
+
+    // 1. Official Google Maps Static API path (scale=2 -> crisp 600x680 with authentic Google logo)
+    val isGoogleLayer = tileType == MapTileType.GOOGLE_HYBRID || tileType == MapTileType.GOOGLE_SATELLITE
+    if (isGoogleLayer) {
+        val apiKey = PresetsStore.loadGoogleMapsApiKey(context)
+        if (apiKey.isNotBlank()) {
+            val mapTypeStr = if (tileType == MapTileType.GOOGLE_HYBRID) "hybrid" else "satellite"
+            val googleBmp = fetchGoogleStaticMapBitmap(
+                context = context,
+                latitude = safeLat,
+                longitude = longitude,
+                zoom = safeZoom,
+                mapType = mapTypeStr,
+                widthDp = widthPx,
+                heightDp = heightPx,
+                apiKey = apiKey
+            )
+            if (googleBmp != null) {
+                val mutable = googleBmp.copy(Bitmap.Config.ARGB_8888, true)
+                if (mutable !== googleBmp) googleBmp.recycle()
+                val canvas = Canvas(mutable)
+                val pinScale = (mutable.width / 300f).coerceIn(1.0f, 2.4f)
+                val cx = mutable.width / 2f
+                val cy = mutable.height / 2f
+                if (showCompassCone) {
+                    drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, mutable.width * 0.34f)
+                }
+                drawTeardropPin(canvas, cx, cy, 1.15f * pinScale)
+                return@withContext mutable
+            }
+        }
+    }
+
+    // 2. Tile-based rendering (Esri Hybrid / Esri Satellite / OSM Street, or fallback if Google key is unset)
+    val effectiveType = when (tileType) {
+        MapTileType.GOOGLE_HYBRID -> MapTileType.HYBRID
+        MapTileType.GOOGLE_SATELLITE -> MapTileType.SATELLITE
+        else -> tileType
+    }
+
     val n = 2.0.pow(safeZoom)
     val latRad = Math.toRadians(safeLat)
     val tileSize = 256
@@ -315,12 +361,37 @@ suspend fun fetchMiniMapBitmap(
         for (ty in minTileY..maxTileY) {
             if (ty !in 0..maxIndex) continue
             val wrappedX = ((tx % n.toInt()) + n.toInt()) % n.toInt()
-            val tileBmp = loadCachedTile(context, tileType, safeZoom, wrappedX, ty) ?: continue
             val drawX = (tx * tileSize - leftPixel).roundToInt().toFloat()
             val drawY = (ty * tileSize - topPixel).roundToInt().toFloat()
-            canvas.drawBitmap(tileBmp, drawX, drawY, null)
-            tileBmp.recycle()
-            loadedAny = true
+
+            val baseFolder = if (effectiveType == MapTileType.STREET) "osm_street" else "esri_sat"
+            val baseUrl = if (effectiveType == MapTileType.STREET) {
+                "https://tile.openstreetmap.org/$safeZoom/$wrappedX/$ty.png"
+            } else {
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$safeZoom/$ty/$wrappedX"
+            }
+
+            val baseTile = loadCachedTileUrl(context, baseFolder, safeZoom, wrappedX, ty, baseUrl)
+            if (baseTile != null) {
+                canvas.drawBitmap(baseTile, drawX, drawY, null)
+                baseTile.recycle()
+                loadedAny = true
+            }
+
+            if (effectiveType == MapTileType.HYBRID) {
+                val roadsUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$safeZoom/$ty/$wrappedX"
+                val roadsTile = loadCachedTileUrl(context, "esri_roads", safeZoom, wrappedX, ty, roadsUrl)
+                if (roadsTile != null) {
+                    canvas.drawBitmap(roadsTile, drawX, drawY, null)
+                    roadsTile.recycle()
+                }
+                val labelsUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/$safeZoom/$ty/$wrappedX"
+                val labelsTile = loadCachedTileUrl(context, "esri_labels", safeZoom, wrappedX, ty, labelsUrl)
+                if (labelsTile != null) {
+                    canvas.drawBitmap(labelsTile, drawX, drawY, null)
+                    labelsTile.recycle()
+                }
+            }
         }
     }
 
@@ -329,22 +400,113 @@ suspend fun fetchMiniMapBitmap(
         return@withContext null
     }
 
-    // Classic red teardrop location pin at center
     val cx = widthPx / 2f
     val cy = heightPx / 2f
+    if (showCompassCone) {
+        drawCompassBearingCone(canvas, cx, cy, compassDegrees ?: 110f, widthPx * 0.36f)
+    }
     drawTeardropPin(canvas, cx, cy, 1.15f)
 
-    // Attribution badge bottom-left
-    val attrText = if (tileType == MapTileType.SATELLITE) "Esri" else "© OSM"
+    val attrText = when (effectiveType) {
+        MapTileType.HYBRID -> "Esri Hybrid"
+        MapTileType.SATELLITE -> "Esri"
+        MapTileType.STREET -> "© OSM"
+        else -> "Esri"
+    }
     val attrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 24f
+        textSize = 22f
         isFakeBoldText = true
         setShadowLayer(4f, 0f, 1f, Color.BLACK)
     }
-    canvas.drawText(attrText, 12f, heightPx - 14f, attrPaint)
+    canvas.drawText(attrText, 10f, heightPx - 12f, attrPaint)
 
     output
+}
+
+private fun fetchGoogleStaticMapBitmap(
+    context: Context,
+    latitude: Double,
+    longitude: Double,
+    zoom: Int,
+    mapType: String,
+    widthDp: Int,
+    heightDp: Int,
+    apiKey: String
+): Bitmap? {
+    val latKey = String.format(Locale.US, "%.5f", latitude)
+    val lonKey = String.format(Locale.US, "%.5f", longitude)
+    val keyHash = apiKey.hashCode().toUInt().toString(16)
+    val cacheFile = File(context.cacheDir, "map_tiles/gstatic_${mapType}_${zoom}_${latKey}_${lonKey}_$keyHash.png")
+    if (cacheFile.exists() && cacheFile.length() > 1024L) {
+        BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return it }
+    }
+
+    val safeW = widthDp.coerceIn(160, 640)
+    val safeH = heightDp.coerceIn(160, 640)
+    val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+    val urlStr = String.format(
+        Locale.US,
+        "https://maps.googleapis.com/maps/api/staticmap?center=%.6f,%.6f&zoom=%d&size=%dx%d&scale=2&maptype=%s&format=png&key=%s",
+        latitude,
+        longitude,
+        zoom,
+        safeW,
+        safeH,
+        mapType,
+        encodedKey
+    )
+
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 7000
+            setRequestProperty("User-Agent", OSM_USER_AGENT)
+        }
+        if (conn.responseCode !in 200..299) return null
+        val bytes = conn.inputStream.use { it.readBytes() }
+        if (bytes.size < 512) return null
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        cacheFile.parentFile?.mkdirs()
+        cacheFile.writeBytes(bytes)
+        bmp
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+private fun drawCompassBearingCone(
+    canvas: Canvas,
+    cx: Float,
+    cy: Float,
+    bearingDegrees: Float,
+    radius: Float
+) {
+    val sweepAngle = 56f
+    // Compass 0° = North (-90° in Android Canvas where 0° is East/right)
+    val centerCanvasAngle = bearingDegrees - 90f
+    val startAngle = centerCanvasAngle - sweepAngle / 2f
+
+    val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            cx,
+            cy,
+            radius,
+            intArrayOf(
+                Color.argb(195, 45, 118, 245),
+                Color.argb(115, 66, 133, 244),
+                Color.argb(0, 66, 133, 244)
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    val oval = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+    canvas.drawArc(oval, startAngle, sweepAngle, true, conePaint)
 }
 
 private fun drawTeardropPin(canvas: Canvas, cx: Float, tipY: Float, scale: Float) {
@@ -370,46 +532,41 @@ private fun drawTeardropPin(canvas: Canvas, cx: Float, tipY: Float, scale: Float
     }
     val pinStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f * scale
+        strokeWidth = 2.4f * scale
         color = Color.parseColor("#B31412")
     }
     canvas.drawPath(path, pinFill)
     canvas.drawPath(path, pinStroke)
 
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#7F1D1D")
+        color = Color.parseColor("#7A1212")
     }
     canvas.drawCircle(cx, headY - 2f * scale, 5.5f * scale, dotPaint)
 }
 
-private fun loadCachedTile(
+private fun loadCachedTileUrl(
     context: Context,
-    tileType: MapTileType,
+    folder: String,
     z: Int,
     x: Int,
-    y: Int
+    y: Int,
+    urlStr: String
 ): Bitmap? {
-    val folder = if (tileType == MapTileType.SATELLITE) "esri_sat" else "osm_street"
     val cacheFile = File(context.cacheDir, "map_tiles/$folder/$z/$x/$y.tile")
     if (cacheFile.exists() && cacheFile.length() > 0) {
         return BitmapFactory.decodeFile(cacheFile.absolutePath)
     }
     var conn: HttpURLConnection? = null
     return try {
-        val urlStr = if (tileType == MapTileType.SATELLITE) {
-            // ArcGIS World Imagery uses z/y/x order
-            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
-        } else {
-            "https://tile.openstreetmap.org/$z/$x/$y.png"
-        }
         conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6000
-            readTimeout = 6000
+            connectTimeout = 5500
+            readTimeout = 5500
             setRequestProperty("User-Agent", OSM_USER_AGENT)
         }
         if (conn.responseCode !in 200..299) return null
         val bytes = conn.inputStream.use { it.readBytes() }
+        if (bytes.isEmpty()) return null
         cacheFile.parentFile?.mkdirs()
         cacheFile.writeBytes(bytes)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
